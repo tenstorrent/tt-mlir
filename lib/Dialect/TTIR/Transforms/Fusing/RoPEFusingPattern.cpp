@@ -326,16 +326,18 @@ func::FuncOp buildRoPEDecompositionFunc(OpBuilder &builder, Location loc,
         makeSliceI32ArrayAttr(fb, cosLoEnds),
         makeSliceI32ArrayAttr(fb, cosSteps));
 
-    SmallVector<int64_t> sinShape(sinType.getShape());
-    SmallVector<int64_t> sinHalfShape(sinShape);
-    sinHalfShape[lastDim] = sinShape[lastDim] / 2;
+    ArrayRef<int64_t> sinShape = sinType.getShape();
+    SmallVector<int64_t> sinLoBegins(sinShape.size(), 0);
+    SmallVector<int64_t> sinLoEnds(sinShape);
+    sinLoEnds.back() /= 2;
+    SmallVector<int64_t> sinSteps(sinShape.size(), 1);
     auto sinHalfType =
-        RankedTensorType::get(sinHalfShape, sinType.getElementType());
+        RankedTensorType::get(sinLoEnds, sinType.getElementType());
 
     auto sinHalf = fb.create<SliceStaticOp>(
-        loc, sinHalfType, sin, makeSliceI32ArrayAttr(fb, cosLoBegins),
-        makeSliceI32ArrayAttr(fb, cosLoEnds),
-        makeSliceI32ArrayAttr(fb, cosSteps));
+        loc, sinHalfType, sin, makeSliceI32ArrayAttr(fb, sinLoBegins),
+        makeSliceI32ArrayAttr(fb, sinLoEnds),
+        makeSliceI32ArrayAttr(fb, sinSteps));
 
     // first = x_lo*cos - x_hi*sin
     // MultiplyOp supports implicit broadcasting, no explicit broadcast needed.
