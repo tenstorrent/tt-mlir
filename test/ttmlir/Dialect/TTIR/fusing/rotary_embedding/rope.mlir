@@ -93,6 +93,37 @@ module {
   }
 }
 
+// Self-concatenated caches broadcast over different leading dimensions.
+// CHECK-LABEL: func.func @rope_rotate_half_self_concat_mixed_shapes(
+// CHECK: "ttcore.composite"
+// CHECK-SAME: composite_name = "rotary_embedding"
+// CHECK-SAME: decomposition = @[[DECOMP:rotary_embedding_decomp_[0-9]+]]
+// CHECK: func.func private @[[DECOMP]](
+// CHECK: "ttir.slice_static"(%arg1)
+// CHECK-SAME: ends = [1 : i32, 2 : i32, 1 : i32, 4 : i32]
+// CHECK-SAME: -> tensor<1x2x1x4xf32>
+// CHECK: "ttir.slice_static"(%arg2)
+// CHECK-SAME: ends = [1 : i32, 1 : i32, 4 : i32, 4 : i32]
+// CHECK-SAME: -> tensor<1x1x4x4xf32>
+module {
+  func.func @rope_rotate_half_self_concat_mixed_shapes(
+      %x: tensor<1x2x4x8xf32>, %cos_h: tensor<1x2x1x4xf32>,
+      %sin_h: tensor<1x1x4x4xf32>) -> tensor<1x2x4x8xf32> {
+    %cos = "ttir.concat"(%cos_h, %cos_h) <{dim = 3 : si32}> : (tensor<1x2x1x4xf32>, tensor<1x2x1x4xf32>) -> tensor<1x2x1x8xf32>
+    %sin = "ttir.concat"(%sin_h, %sin_h) <{dim = 3 : si32}> : (tensor<1x1x4x4xf32>, tensor<1x1x4x4xf32>) -> tensor<1x1x4x8xf32>
+
+    %lo = "ttir.slice_static"(%x) <{begins = [0 : i32, 0 : i32, 0 : i32, 0 : i32], ends = [1 : i32, 2 : i32, 4 : i32, 4 : i32], step = [1 : i32, 1 : i32, 1 : i32, 1 : i32]}> : (tensor<1x2x4x8xf32>) -> tensor<1x2x4x4xf32>
+    %hi = "ttir.slice_static"(%x) <{begins = [0 : i32, 0 : i32, 0 : i32, 4 : i32], ends = [1 : i32, 2 : i32, 4 : i32, 8 : i32], step = [1 : i32, 1 : i32, 1 : i32, 1 : i32]}> : (tensor<1x2x4x8xf32>) -> tensor<1x2x4x4xf32>
+    %neg_hi = "ttir.neg"(%hi) : (tensor<1x2x4x4xf32>) -> tensor<1x2x4x4xf32>
+    %rotated = "ttir.concat"(%neg_hi, %lo) <{dim = 3 : si32}> : (tensor<1x2x4x4xf32>, tensor<1x2x4x4xf32>) -> tensor<1x2x4x8xf32>
+
+    %x_cos = "ttir.multiply"(%x, %cos) : (tensor<1x2x4x8xf32>, tensor<1x2x1x8xf32>) -> tensor<1x2x4x8xf32>
+    %rot_sin = "ttir.multiply"(%rotated, %sin) : (tensor<1x2x4x8xf32>, tensor<1x1x4x8xf32>) -> tensor<1x2x4x8xf32>
+    %result = "ttir.add"(%x_cos, %rot_sin) : (tensor<1x2x4x8xf32>, tensor<1x2x4x8xf32>) -> tensor<1x2x4x8xf32>
+    return %result : tensor<1x2x4x8xf32>
+  }
+}
+
 // =========================================================================
 // Pattern 2: complex rotation (expanded) RoPE
 // =========================================================================
