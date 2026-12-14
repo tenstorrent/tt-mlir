@@ -13,10 +13,33 @@
 module {
   func.func @to_layout_lowers_to_to_tensor_spec(%arg0: tensor<64x128xf32, #host>) -> tensor<64x128xbf16, #device> {
     // CHECK-LABEL: func.func @to_layout_lowers_to_to_tensor_spec
+    // CHECK-NOT: "ttnn.empty"
     // CHECK: "ttnn.to_tensor_spec"(%arg0)
     // CHECK-NOT: "ttnn.to_layout"
     %0 = ttir.empty() : tensor<64x128xbf16, #device>
     %1 = ttir.to_layout %arg0, %0 : tensor<64x128xf32, #host> into tensor<64x128xbf16, #device> -> tensor<64x128xbf16, #device>
+    return %1 : tensor<64x128xbf16, #device>
+  }
+
+  func.func @to_layout_preserves_shared_empty(%arg0: tensor<64x128xf32, #host>)
+      -> (tensor<64x128xbf16, #device>, tensor<64x128xbf16, #device>) {
+    // CHECK-LABEL: func.func @to_layout_preserves_shared_empty
+    // CHECK: %[[SHARED:[0-9]+]] = "ttnn.empty"
+    // CHECK: %[[NEG:[0-9]+]] = "ttnn.neg"(%[[SHARED]])
+    // CHECK: %[[LAYOUT:[0-9]+]] = "ttnn.to_tensor_spec"(%arg0)
+    // CHECK: return %[[NEG]], %[[LAYOUT]]
+    %0 = ttir.empty() : tensor<64x128xbf16, #device>
+    %1 = "ttir.neg"(%0) : (tensor<64x128xbf16, #device>) -> tensor<64x128xbf16, #device>
+    %2 = ttir.to_layout %arg0, %0 : tensor<64x128xf32, #host> into tensor<64x128xbf16, #device> -> tensor<64x128xbf16, #device>
+    return %1, %2 : tensor<64x128xbf16, #device>, tensor<64x128xbf16, #device>
+  }
+
+  func.func @to_layout_preserves_aliased_empty() -> tensor<64x128xbf16, #device> {
+    // CHECK-LABEL: func.func @to_layout_preserves_aliased_empty
+    // CHECK: %[[ALIAS:[0-9]+]] = "ttnn.empty"
+    // CHECK: {{(return |"ttnn.to_tensor_spec"\()}}%[[ALIAS]]
+    %0 = ttir.empty() : tensor<64x128xbf16, #device>
+    %1 = ttir.to_layout %0, %0 : tensor<64x128xbf16, #device> into tensor<64x128xbf16, #device> -> tensor<64x128xbf16, #device>
     return %1 : tensor<64x128xbf16, #device>
   }
 }

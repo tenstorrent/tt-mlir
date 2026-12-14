@@ -160,14 +160,6 @@ public:
   matchAndRewrite(ttir::ToLayoutOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
 
-    // Get the DPS operand and delete it's creator op, if it's ttir::EmptyOp
-    //
-    Value dpsOperand = adaptor.getOperands().back();
-    ttnn::EmptyOp emptyOp = dpsOperand.getDefiningOp<ttnn::EmptyOp>();
-    if (emptyOp) {
-      rewriter.eraseOp(emptyOp);
-    }
-
     assert(mlir::isa<mlir::RankedTensorType>(adaptor.getInput().getType()) &&
            "Expected RankedTensorType for ToLayoutOp input");
 

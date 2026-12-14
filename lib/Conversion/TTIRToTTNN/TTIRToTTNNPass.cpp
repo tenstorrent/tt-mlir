@@ -73,6 +73,14 @@ struct ConvertTTIRToTTNNPass
       signalPassFailure();
       return;
     }
+
+    // ToLayout drops its destination operand. Clean up unused empty tensors
+    // after conversion commits the replacements that establish their SSA uses.
+    getOperation().walk([](ttnn::EmptyOp emptyOp) {
+      if (emptyOp.getResult().use_empty()) {
+        emptyOp.erase();
+      }
+    });
   }
 };
 
