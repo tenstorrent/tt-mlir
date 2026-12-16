@@ -9,6 +9,7 @@
 #include "mlir/IR/BuiltinAttributes.h"
 #include "mlir/IR/BuiltinTypes.h"
 #include "mlir/IR/OpImplementation.h"
+#include "llvm/Support/SMLoc.h"
 
 #include <numeric>
 
@@ -149,17 +150,24 @@ inline mlir::ParseResult parseIdentityAffineMap(mlir::AsmParser &odsParser,
 template <typename... Args>
 inline mlir::ParseResult parseVargDimensionList(mlir::AsmParser &odsParser,
                                                 Args &...dims) {
+  const llvm::SMLoc dimsLoc = odsParser.getCurrentLocation();
   llvm::SmallVector<int64_t> dimensions;
-  mlir::ParseResult result = parseDimensionList(odsParser, dimensions);
-  if (succeeded(result)) {
-    llvm::SmallVector<std::tuple_element_t<0, std::tuple<Args...>> *> copy(
-        {&dims...});
-    assert(dimensions.size() == sizeof...(dims));
-    for (size_t i = 0; i < dimensions.size(); ++i) {
-      *copy[i] = dimensions[i];
-    }
+  if (failed(parseDimensionList(odsParser, dimensions))) {
+    return failure();
   }
-  return result;
+
+  if (dimensions.size() != sizeof...(dims)) {
+    return odsParser.emitError(dimsLoc)
+           << "expected " << sizeof...(dims) << " dimensions, got "
+           << dimensions.size();
+  }
+
+  llvm::SmallVector<std::tuple_element_t<0, std::tuple<Args...>> *> copy(
+      {&dims...});
+  for (size_t i = 0; i < dimensions.size(); ++i) {
+    *copy[i] = dimensions[i];
+  }
+  return success();
 }
 
 inline std::optional<DataType> elementTypeToDataTypeImpl(Type elementType) {
