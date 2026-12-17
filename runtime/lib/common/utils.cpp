@@ -13,7 +13,7 @@ namespace detail {
 template <typename FromTy, typename ToTy>
 static void handleUncheckedBufferCast(const FromTy *oldBuffer, ToTy *newBuffer,
                                       int64_t numElements) {
-  for (int i = 0; i < numElements; i++) {
+  for (int64_t i = 0; i < numElements; ++i) {
     newBuffer[i] = static_cast<ToTy>(oldBuffer[i]);
   }
 }
@@ -21,7 +21,7 @@ static void handleUncheckedBufferCast(const FromTy *oldBuffer, ToTy *newBuffer,
 void handleBFloat16ToBool(const uint16_t *oldBuffer, bool *newBuffer,
                           int64_t numElements) {
   LOG_ASSERT(oldBuffer && newBuffer, "Buffer pointers must not be null");
-  for (int i = 0; i < numElements; i++) {
+  for (int64_t i = 0; i < numElements; ++i) {
     newBuffer[i] =
         oldBuffer[i] !=
         0; // 0 in bfloat16 is also 00000000 00000000, just as in uint16_t
@@ -33,7 +33,7 @@ void handleBoolToBFloat16(const bool *oldBuffer, uint16_t *newBuffer,
   LOG_ASSERT(oldBuffer && newBuffer, "Buffer pointers must not be null");
   LOG_ASSERT(sizeof(bool) == 1, "bool must be 1 byte");
 
-  for (int i = 0; i < numElements; i++) {
+  for (int64_t i = 0; i < numElements; ++i) {
     newBuffer[i] = oldBuffer[i]
                        ? 0x3f80
                        : 0; // 0x3f80 is the bfloat16 representation of 1.0
@@ -52,6 +52,14 @@ void handleFloat16ToBFloat16(const uint16_t *oldBuffer, uint16_t *newBuffer,
     uint16_t exponent = (f16 >> 10) & 0x1F;
     uint16_t mantissa = f16 & 0x3FF;
 
+    // Short-circuit Inf and NaN before rounding so NaN payloads cannot round
+    // into Infinity or wrap across 32-bit addition into signed zero.
+    if (exponent == 0x1F) {
+      newBuffer[i] = static_cast<uint16_t>((sign << 15) | 0x7F80 |
+                                           ((mantissa != 0) ? 0x0040 : 0));
+      continue;
+    }
+
     uint32_t f32Bits = 0;
 
     if (exponent == 0) {
@@ -59,26 +67,19 @@ void handleFloat16ToBFloat16(const uint16_t *oldBuffer, uint16_t *newBuffer,
         // Zero
         f32Bits = static_cast<uint32_t>(sign) << 31;
       } else {
-        // Subnormal float16 → normalize to float32 subnormal
-        // Shift mantissa left until leading 1
-        int shift = 0;
+        // Subnormal float16 -> normalize to normal float32
+        int32_t shift = 0;
         while ((mantissa & 0x400) == 0) {
           mantissa <<= 1;
           ++shift;
         }
         mantissa &= 0x3FF; // Remove the leading 1
-        exponent = 1;
-        exponent -= shift;
 
-        int32_t exp32 = static_cast<int32_t>(exponent) - 15 + 127;
+        int32_t exp32 = (1 - shift) - 15 + 127;
         f32Bits = (static_cast<uint32_t>(sign) << 31) |
                   (static_cast<uint32_t>(exp32) << 23) |
                   (static_cast<uint32_t>(mantissa) << 13);
       }
-    } else if (exponent == 0x1F) {
-      // Inf or NaN
-      f32Bits = (static_cast<uint32_t>(sign) << 31) | (0xFF << 23) |
-                (static_cast<uint32_t>(mantissa) << 13);
     } else {
       // Normalized number
       int32_t exp32 = static_cast<int32_t>(exponent) - 15 + 127;
@@ -100,7 +101,7 @@ void handleFloat16ToBFloat16(const uint16_t *oldBuffer, uint16_t *newBuffer,
 void handleBFloat16ToFloat16(const uint16_t *oldBuffer, uint16_t *newBuffer,
                              int64_t numElements) {
   LOG_ASSERT(oldBuffer && newBuffer, "Buffer pointers must not be null");
-  for (int64_t i = 0; i < numElements; i++) {
+  for (int64_t i = 0; i < numElements; ++i) {
     uint16_t bf16Bits = oldBuffer[i];
 
     // Extract components from bfloat16
@@ -109,27 +110,50 @@ void handleBFloat16ToFloat16(const uint16_t *oldBuffer, uint16_t *newBuffer,
     uint16_t mantissa = bf16Bits & 0x7F;
 
     // Convert to float16
-    if (exponent == 0 && mantissa == 0) {
-      // Zero
-      newBuffer[i] = sign << 15;
+    if (exponent == 0) {
+      // Zero or bfloat16 subnormal (magnitude < 2^-126 << 2^-25)
+      newBuffer[i] = static_cast<uint16_t>(sign << 15);
     } else if (exponent == 0xFF) {
       // Infinity or NaN
-      newBuffer[i] = (sign << 15) | 0x7C00 | ((mantissa != 0) ? 0x200 : 0);
+      newBuffer[i] = static_cast<uint16_t>((sign << 15) | 0x7C00 |
+                                           ((mantissa != 0) ? 0x200 : 0));
     } else {
-      // Normal numbers
-      // Adjust exponent bias: bfloat16 bias is 127, float16 bias is 15
-      int32_t newExponent = exponent - 127 + 15;
+      // Normal bfloat16: adjust exponent bias (bfloat16 127 -> float16 15)
+      int32_t newExponent = static_cast<int32_t>(exponent) - 127 + 15;
 
       if (newExponent <= 0) {
-        // Underflow to zero
-        newBuffer[i] = sign << 15;
+        // Float16 subnormal range: value / 2^-24 = (0x80 | mantissa) *
+        // 2^(newExponent + 2).
+        uint32_t sig = 0x80u | mantissa;
+        int32_t rightShift = -2 - newExponent;
+        if (rightShift <= 0) {
+          // Exact shift left (0, 1, or 2 bits) into float16 subnormal mantissa
+          uint32_t subnormalMantissa =
+              sig << static_cast<uint32_t>(-rightShift);
+          newBuffer[i] =
+              static_cast<uint16_t>((sign << 15) | subnormalMantissa);
+        } else if (rightShift <= 8) {
+          // Round-to-nearest-even right shift into float16 subnormal mantissa
+          uint32_t shift = static_cast<uint32_t>(rightShift);
+          uint32_t quotient = sig >> shift;
+          uint32_t remainder = sig & ((1u << shift) - 1u);
+          uint32_t half = 1u << (shift - 1);
+          if (remainder > half || (remainder == half && (quotient & 1u))) {
+            ++quotient;
+          }
+          newBuffer[i] = static_cast<uint16_t>((sign << 15) | quotient);
+        } else {
+          // Magnitude < 2^-25: underflows to signed zero
+          newBuffer[i] = static_cast<uint16_t>(sign << 15);
+        }
       } else if (newExponent >= 31) {
         // Overflow to infinity
-        newBuffer[i] = (sign << 15) | 0x7C00;
+        newBuffer[i] = static_cast<uint16_t>((sign << 15) | 0x7C00);
       } else {
-        // Extend mantissa from 7 bits to 10 bits
-        uint16_t extendedMantissa = mantissa << 3;
-        newBuffer[i] = (sign << 15) | (newExponent << 10) | extendedMantissa;
+        // Extend mantissa from 7 bits to 10 bits (always exact)
+        uint16_t extendedMantissa = static_cast<uint16_t>(mantissa << 3);
+        newBuffer[i] = static_cast<uint16_t>(
+            (sign << 15) | (newExponent << 10) | extendedMantissa);
       }
     }
   }
