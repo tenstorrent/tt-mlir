@@ -67,4 +67,17 @@ module @jit_eltwise_compare attributes {} {
     %1 = stablehlo.compare  LT, %0, %cst : (tensor<1x2000x4xf64>, tensor<1x2000x4xf64>) -> tensor<1x2000x4xi1>
     return %1 : tensor<1x2000x4xi1>
   }
+
+  func.func public @test_eq_bf16_through_f64_upcast_large_splat(%arg0: tensor<6x3x2049x2049xbf16>) -> tensor<6x3x2049x2049xi1> {
+    // CHECK-LABEL: func.func public @test_eq_bf16_through_f64_upcast_large_splat
+    // CHECK-NOT: ttir.typecast
+    // CHECK-NOT: tensor<{{.*}}xf64>
+    // CHECK: "ttir.constant"() <{value = dense<0xFF80> : tensor<6x3x2049x2049xbf16>}>
+    // CHECK: = "ttir.eq"(%arg0, %{{[^)]+}})
+    // CHECK-SAME: (tensor<6x3x2049x2049xbf16>, tensor<6x3x2049x2049xbf16>) -> tensor<6x3x2049x2049xi1>
+    %cst = stablehlo.constant dense<0xFFF0000000000000> : tensor<6x3x2049x2049xf64>
+    %0 = stablehlo.convert %arg0 : (tensor<6x3x2049x2049xbf16>) -> tensor<6x3x2049x2049xf64>
+    %1 = stablehlo.compare  EQ, %0, %cst : (tensor<6x3x2049x2049xf64>, tensor<6x3x2049x2049xf64>) -> tensor<6x3x2049x2049xi1>
+    return %1 : tensor<6x3x2049x2049xi1>
+  }
 }

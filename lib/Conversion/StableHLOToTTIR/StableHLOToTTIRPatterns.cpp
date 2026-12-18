@@ -3878,24 +3878,36 @@ private:
       return mlir::failure();
     }
 
-    llvm::SmallVector<llvm::APFloat> vals;
-    vals.reserve(attr.getNumElements());
-    for (const llvm::APFloat &v : attr.getValues<llvm::APFloat>()) {
-      llvm::APFloat narrow = v;
+    auto narrowCstTy = RankedTensorType::get(narrowTy.getShape(), narrowEt,
+                                             narrowTy.getEncoding());
+    mlir::DenseElementsAttr narrowAttr;
+    if (attr.isSplat()) {
+      llvm::APFloat narrow = attr.getSplatValue<llvm::APFloat>();
       bool lose = false;
       auto st = narrow.convert(narrowEt.getFloatSemantics(),
                                llvm::APFloat::rmNearestTiesToEven, &lose);
       if (st != llvm::APFloat::opOK && st != llvm::APFloat::opInexact) {
         return mlir::failure();
       }
-      vals.push_back(narrow);
+      narrowAttr = mlir::DenseElementsAttr::get(narrowCstTy, narrow);
+    } else {
+      llvm::SmallVector<llvm::APFloat> vals;
+      vals.reserve(attr.getNumElements());
+      for (const llvm::APFloat &v : attr.getValues<llvm::APFloat>()) {
+        llvm::APFloat narrow = v;
+        bool lose = false;
+        auto st = narrow.convert(narrowEt.getFloatSemantics(),
+                                 llvm::APFloat::rmNearestTiesToEven, &lose);
+        if (st != llvm::APFloat::opOK && st != llvm::APFloat::opInexact) {
+          return mlir::failure();
+        }
+        vals.push_back(narrow);
+      }
+      narrowAttr = mlir::DenseElementsAttr::get(narrowCstTy, vals);
     }
-    auto narrowCstTy = RankedTensorType::get(narrowTy.getShape(), narrowEt,
-                                             narrowTy.getEncoding());
     Value narrowInput = cvt.getOperand();
     Value narrowConst = rewriter.create<mlir::stablehlo::ConstantOp>(
-        cst.getLoc(), narrowCstTy,
-        mlir::DenseElementsAttr::get(narrowCstTy, vals));
+        cst.getLoc(), narrowCstTy, narrowAttr);
     if (cvtIsLhs) {
       return std::make_pair(narrowInput, narrowConst);
     }
