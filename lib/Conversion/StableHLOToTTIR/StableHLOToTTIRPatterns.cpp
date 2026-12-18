@@ -929,11 +929,37 @@ public:
         loc, varianceType,
         llvm::to_vector_of<int32_t>(varianceType.getShape()));
 
-    rewriter.replaceOpWithNewOp<mlir::tt::ttir::BatchNormTrainingOp>(
-        srcOp, TypeRange{outputType, meanType, varianceType},
+    auto bnOp = rewriter.create<mlir::tt::ttir::BatchNormTrainingOp>(
+        loc, TypeRange{outputType, meanType, varianceType},
         adaptor.getOperand(), adaptor.getScale(), adaptor.getOffset(),
         runningMean, runningVariance, adaptor.getEpsilonAttr(), dimensionAttr,
         momentumAttr);
+
+    auto operandType =
+        mlir::cast<RankedTensorType>(adaptor.getOperand().getType());
+    int64_t elementsPerFeature =
+        operandType.getNumElements() /
+        operandType.getShape()[srcOp.getFeatureIndex()];
+
+    Value biasedVariance;
+    if (elementsPerFeature <= 1) {
+      biasedVariance = rewriter.create<ttir::ZerosOp>(
+          loc, varianceType,
+          llvm::to_vector_of<int32_t>(varianceType.getShape()));
+    } else {
+      double scale = static_cast<double>(elementsPerFeature - 1) /
+                     static_cast<double>(elementsPerFeature);
+      auto scaleAttr = DenseElementsAttr::get(
+          varianceType,
+          rewriter.getFloatAttr(varianceType.getElementType(), scale));
+      auto scaleConst =
+          rewriter.create<ttir::ConstantOp>(loc, varianceType, scaleAttr);
+      biasedVariance = rewriter.create<ttir::MultiplyOp>(
+          loc, varianceType, bnOp.getBatchVariance(), scaleConst);
+    }
+
+    rewriter.replaceOp(
+        srcOp, {bnOp.getResult(), bnOp.getBatchMean(), biasedVariance});
 
     return success();
   }
