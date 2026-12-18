@@ -159,7 +159,7 @@ createInputs(void *so, std::string funcName, Device device, std::string path) {
 
   // In this path, we only ever test with a single device (for now) in CI, but
   // locally we may have 2 devices.
-  assert(ttnnMeshDevice.get_devices().size() > 0);
+  assert(ttnnMeshDevice.num_devices() > 0);
 
   // Clear any previous errors.
   //
@@ -211,7 +211,7 @@ runSoProgram(void *so, const std::string &funcName,
 
   // In this path, we only ever test with a single device (for now) in CI, but
   // locally we may have 2 devices.
-  assert(ttnnMeshDevice.get_devices().size() > 0);
+  assert(ttnnMeshDevice.num_devices() > 0);
 
   // Clear any previous errors.
   //

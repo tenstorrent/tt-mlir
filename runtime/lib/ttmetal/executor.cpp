@@ -109,7 +109,7 @@ MCQExecutor::MCQExecutor(
     const std::vector<Tensor> &inputs, common::DylibManager &&dylibManager,
     bool blockingCQ)
     : meshDevice(meshDevice), blockingCQ(blockingCQ),
-      deviceAddressValidator(meshDevice->get_devices().at(0)),
+      deviceAddressValidator(meshDevice),
       dylibManager(std::move(dylibManager)) {
   initMeshEvents.reserve(inputs.size());
 
@@ -476,7 +476,7 @@ void MCQExecutor::execute(const target::metal::EnqueueProgramCommand *command,
   }
 
   if (perf::Env::get().enablePerfTrace) {
-    auto devices = meshDevice->get_devices();
+    auto deviceIds = meshDevice->get_device_ids();
     auto meshShape = meshDevice->shape();
 
     // We use the same opId for all programs in the workload.
@@ -485,7 +485,7 @@ void MCQExecutor::execute(const target::metal::EnqueueProgramCommand *command,
       program.set_runtime_id(opId);
       for (auto coord : range) {
         size_t linearIdx = coord.to_linear_index(meshShape);
-        auto deviceId = devices[linearIdx]->id();
+        auto deviceId = deviceIds[linearIdx];
         profiler::addProgramProfileHostMetadata(deviceId, program, loc);
       }
     }
