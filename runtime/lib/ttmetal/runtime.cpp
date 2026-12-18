@@ -469,9 +469,7 @@ void deallocateBuffers(Device deviceHandle) {
       deviceHandle.as<tt_metal::distributed::MeshDevice>(
           DeviceRuntime::TTMetal);
 
-  for (tt_metal::IDevice *device : meshDevice.get_devices()) {
-    device->allocator()->deallocate_buffers();
-  }
+  meshDevice.allocator()->deallocate_buffers();
 }
 
 void dumpMemoryReport(Device deviceHandle) {
@@ -479,9 +477,7 @@ void dumpMemoryReport(Device deviceHandle) {
       deviceHandle.as<tt_metal::distributed::MeshDevice>(
           DeviceRuntime::TTMetal);
 
-  for (tt_metal::IDevice *device : meshDevice.get_devices()) {
-    tt_metal::detail::DumpDeviceMemoryState(device);
-  }
+  tt_metal::detail::DumpDeviceMemoryState(&meshDevice);
 }
 
 void readDeviceProfilerResults(Device deviceHandle) {

@@ -17,6 +17,7 @@
 
 #define FMT_HEADER_ONLY
 #include "hostdevcommon/common_values.hpp"
+#include "internal/mesh_device.hpp"
 #include "tt-metalium/allocator.hpp"
 #include "tt-metalium/hal.hpp"
 #include "tt-metalium/host_api.hpp"
@@ -140,10 +141,14 @@ calculateDRAMUnreservedEnd(const ::tt::tt_metal::IDevice *device) {
 
 static std::unique_ptr<::tt::runtime::SystemDesc> getCurrentSystemDescImpl(
     const ::tt::tt_metal::distributed::MeshDevice &meshDevice) {
-  std::vector<::tt::tt_metal::IDevice *> devices = meshDevice.get_devices();
-  std::sort(devices.begin(), devices.end(),
-            [](const ::tt::tt_metal::IDevice *a,
-               const ::tt::tt_metal::IDevice *b) { return a->id() < b->id(); });
+  auto deviceIds = meshDevice.get_device_ids();
+  std::sort(deviceIds.begin(), deviceIds.end());
+  std::vector<::tt::tt_metal::IDevice *> devices;
+  devices.reserve(deviceIds.size());
+  for (ChipId deviceId : deviceIds) {
+    devices.push_back(
+        ::tt::tt_metal::internal::get_device(meshDevice, deviceId));
+  }
 
   std::vector<::flatbuffers::Offset<tt::target::ChipDesc>> chipDescs;
   std::vector<uint32_t> chipDescIndices;
