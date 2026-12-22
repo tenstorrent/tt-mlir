@@ -123,7 +123,7 @@ struct LivenessClosure {
   LiveRange live;
 };
 
-using LivenessClosureGraph = llvm::DenseMap<Operation *, LivenessClosure>;
+using LivenessClosureGraph = llvm::MapVector<Operation *, LivenessClosure>;
 
 template <typename T>
 using SpaceSpecific = std::array<T, ordinal(PlannerSpace::end)>;
