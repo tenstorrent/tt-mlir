@@ -361,60 +361,102 @@ public:
     }
     auto operandType =
         mlir::cast<RankedTensorType>(op.getInputs()[0].getType());
-    if (operandType.getRank() != 2) {
+    int64_t rank = operandType.getRank();
+    if (rank < 2) {
       return failure();
     }
     if (!dimNumbers.getUpdateWindowDims().empty()) {
-      return failure(); // element-wise only
+      return failure();
     }
     ArrayRef<int64_t> scatterDims = dimNumbers.getScatterDimsToOperandDims();
-    if (scatterDims.size() != 2 || scatterDims[0] != 0 || scatterDims[1] != 1) {
+    if (static_cast<int64_t>(scatterDims.size()) != rank) {
       return failure();
+    }
+    for (int64_t i = 0; i < rank; ++i) {
+      if (scatterDims[i] != i) {
+        return failure();
+      }
     }
 
     int64_t indexVectorDim = dimNumbers.getIndexVectorDim();
+    if (indexVectorDim != rank) {
+      return failure();
+    }
     auto concat = op.getScatterIndices()
                       .getDefiningOp<::mlir::stablehlo::ConcatenateOp>();
     if (!concat ||
         static_cast<int64_t>(concat.getDimension()) != indexVectorDim ||
-        concat.getInputs().size() != 2) {
+        static_cast<int64_t>(concat.getInputs().size()) != rank) {
       return failure();
     }
 
-    // Component 0 = row, component 1 = column iota.
-    Value rowComp = concat.getInputs()[0];
-    Value colComp = concat.getInputs()[1];
-    auto rowType = mlir::cast<RankedTensorType>(rowComp.getType());
-    if (rowType.getRank() != 3 || rowType.getShape()[indexVectorDim] != 1) {
+    int64_t scatterAxis = -1;
+    SmallVector<int64_t> batchDims;
+    for (int64_t i = 0; i < rank; ++i) {
+      Value comp = concat.getInputs()[i];
+      auto compType = mlir::cast<RankedTensorType>(comp.getType());
+      if (compType.getRank() != rank + 1 ||
+          compType.getShape()[indexVectorDim] != 1) {
+        return failure();
+      }
+      if (tracesToIota(comp, i)) {
+        if (compType.getShape()[i] != operandType.getShape()[i]) {
+          return failure();
+        }
+        batchDims.push_back(i);
+      } else if (!tracesToIota(comp)) {
+        if (scatterAxis >= 0) {
+          return failure();
+        }
+        scatterAxis = i;
+      } else {
+        return failure();
+      }
+    }
+    if (scatterAxis < 0) {
       return failure();
     }
-    if (tracesToIota(rowComp) || !tracesToIota(colComp, /*columnAxis=*/1)) {
-      return failure();
-    }
-    int64_t numRows = rowType.getShape()[0];
 
-    // Row is constant across columns -> take column 0.
     Location loc = op.getLoc();
-    auto slicedType =
-        RankedTensorType::get({numRows, 1, 1}, rowType.getElementType());
-    Value sliced = rewriter.create<::mlir::stablehlo::SliceOp>(
-        loc, slicedType, rowComp, rewriter.getDenseI64ArrayAttr({0, 0, 0}),
-        rewriter.getDenseI64ArrayAttr({numRows, 1, 1}),
-        rewriter.getDenseI64ArrayAttr({1, 1, 1}));
-    auto rowIndexType =
-        RankedTensorType::get({numRows, 1}, rowType.getElementType());
-    Value rowIndex = rewriter.create<::mlir::stablehlo::ReshapeOp>(
-        loc, rowIndexType, sliced);
+    if (rank == 2 && scatterAxis == 0) {
+      Value rowComp = concat.getInputs()[0];
+      auto rowType = mlir::cast<RankedTensorType>(rowComp.getType());
+      int64_t numRows = rowType.getShape()[0];
+      auto slicedType =
+          RankedTensorType::get({numRows, 1, 1}, rowType.getElementType());
+      Value sliced = rewriter.create<::mlir::stablehlo::SliceOp>(
+          loc, slicedType, rowComp, rewriter.getDenseI64ArrayAttr({0, 0, 0}),
+          rewriter.getDenseI64ArrayAttr({numRows, 1, 1}),
+          rewriter.getDenseI64ArrayAttr({1, 1, 1}));
+      auto rowIndexType =
+          RankedTensorType::get({numRows, 1}, rowType.getElementType());
+      Value rowIndex = rewriter.create<::mlir::stablehlo::ReshapeOp>(
+          loc, rowIndexType, sliced);
 
-    // Re-emit as a single-axis scatter; the dead concat/iota is left for DCE.
+      auto newDimNumbers = ::mlir::stablehlo::ScatterDimensionNumbersAttr::get(
+          rewriter.getContext(), /*update_window_dims=*/{1},
+          /*inserted_window_dims=*/{0}, /*input_batching_dims=*/{},
+          /*scatter_indices_batching_dims=*/{},
+          /*scatter_dims_to_operand_dims=*/{0}, /*index_vector_dim=*/1);
+      auto newScatter = rewriter.create<::mlir::stablehlo::ScatterOp>(
+          loc, op.getResultTypes(), op.getInputs(), rowIndex, op.getUpdates(),
+          newDimNumbers, op.getIndicesAreSorted(), op.getUniqueIndices());
+      newScatter.getUpdateComputation().takeBody(op.getUpdateComputation());
+      rewriter.replaceOp(op, newScatter.getResults());
+      return success();
+    }
+
     auto newDimNumbers = ::mlir::stablehlo::ScatterDimensionNumbersAttr::get(
-        rewriter.getContext(), /*update_window_dims=*/{1},
-        /*inserted_window_dims=*/{0}, /*input_batching_dims=*/{},
-        /*scatter_indices_batching_dims=*/{},
-        /*scatter_dims_to_operand_dims=*/{0}, /*index_vector_dim=*/1);
+        rewriter.getContext(), /*update_window_dims=*/{},
+        /*inserted_window_dims=*/{scatterAxis},
+        /*input_batching_dims=*/batchDims,
+        /*scatter_indices_batching_dims=*/batchDims,
+        /*scatter_dims_to_operand_dims=*/{scatterAxis},
+        /*index_vector_dim=*/rank);
     auto newScatter = rewriter.create<::mlir::stablehlo::ScatterOp>(
-        loc, op.getResultTypes(), op.getInputs(), rowIndex, op.getUpdates(),
-        newDimNumbers, op.getIndicesAreSorted(), op.getUniqueIndices());
+        loc, op.getResultTypes(), op.getInputs(),
+        concat.getInputs()[scatterAxis], op.getUpdates(), newDimNumbers,
+        op.getIndicesAreSorted(), op.getUniqueIndices());
     newScatter.getUpdateComputation().takeBody(op.getUpdateComputation());
     rewriter.replaceOp(op, newScatter.getResults());
     return success();

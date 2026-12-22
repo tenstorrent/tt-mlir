@@ -61,4 +61,29 @@ module @collapse_row_scatter {
     // CHECK-LABEL: func.func @row_axis_iota_not_collapsed
     // CHECK: scatter_dims_to_operand_dims = [0, 1]
   }
+
+  func.func @disguised_3d_scatter(%operand: tensor<48x2048x512xf32>,
+                                  %argmax: tensor<48x1x512x1xi64>,
+                                  %update: tensor<48x1x512xf32>) -> tensor<48x2048x512xf32> {
+    %iota0 = stablehlo.iota dim = 0 : tensor<48xi64>
+    %b0 = stablehlo.broadcast_in_dim %iota0, dims = [0]
+        : (tensor<48xi64>) -> tensor<48x1x512x1xi64>
+    %iota2 = stablehlo.iota dim = 0 : tensor<512xi64>
+    %b2 = stablehlo.broadcast_in_dim %iota2, dims = [2]
+        : (tensor<512xi64>) -> tensor<48x1x512x1xi64>
+    %idx = stablehlo.concatenate %b0, %argmax, %b2, dim = 3
+        : (tensor<48x1x512x1xi64>, tensor<48x1x512x1xi64>, tensor<48x1x512x1xi64>) -> tensor<48x1x512x3xi64>
+    %r = "stablehlo.scatter"(%operand, %idx, %update) <{scatter_dimension_numbers = #stablehlo.scatter<inserted_window_dims = [0, 1, 2], scatter_dims_to_operand_dims = [0, 1, 2], index_vector_dim = 3>}> ({
+    ^bb0(%a: tensor<f32>, %b: tensor<f32>):
+      stablehlo.return %b : tensor<f32>
+    }) : (tensor<48x2048x512xf32>, tensor<48x1x512x3xi64>, tensor<48x1x512xf32>) -> tensor<48x2048x512xf32>
+    return %r : tensor<48x2048x512xf32>
+    // CHECK-LABEL: func.func @disguised_3d_scatter
+    // CHECK: "stablehlo.scatter"
+    // CHECK-SAME: inserted_window_dims = [1]
+    // CHECK-SAME: input_batching_dims = [0, 2]
+    // CHECK-SAME: scatter_indices_batching_dims = [0, 2]
+    // CHECK-SAME: scatter_dims_to_operand_dims = [1]
+    // CHECK-SAME: index_vector_dim = 3
+  }
 }
