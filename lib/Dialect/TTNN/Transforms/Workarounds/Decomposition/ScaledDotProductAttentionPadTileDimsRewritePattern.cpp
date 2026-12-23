@@ -7,6 +7,8 @@
 #include "ttmlir/Dialect/TTNN/Types/Types.h"
 #include "ttmlir/Dialect/TTNN/Utils/Utils.h"
 
+#include <cmath>
+
 namespace mlir::tt::ttnn::workarounds::decomposition {
 
 namespace {
@@ -104,10 +106,16 @@ ScaledDotProductAttentionPadTileDimsRewritePattern::matchAndRewrite(
       padDimension(srcOp.getValue(), paddedHeadDim, valueType.getRank() - 1,
                    rewriter, srcOp.getLoc());
 
+  FloatAttr scaleAttr = srcOp.getScaleAttr();
+  if (!scaleAttr) {
+    scaleAttr = rewriter.getF32FloatAttr(
+        1.0f / std::sqrt(static_cast<float>(headDim)));
+  }
+
   auto resultType = paddedQuery.getType();
   auto sdpaOp = rewriter.create<ScaledDotProductAttentionOp>(
       srcOp.getLoc(), resultType, paddedQuery, paddedKey, paddedValue,
-      srcOp.getAttentionMask(), srcOp.getIsCausal(), srcOp.getScaleAttr(),
+      srcOp.getAttentionMask(), srcOp.getIsCausal(), scaleAttr,
       srcOp.getSlidingWindowSizeAttr(), srcOp.getAttentionSink());
 
   // Slice the result back to original head_dim
