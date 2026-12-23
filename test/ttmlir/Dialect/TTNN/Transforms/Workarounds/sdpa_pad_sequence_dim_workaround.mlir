@@ -244,4 +244,69 @@ module @test_sdpa_workaround attributes {} {
       -> tensor<1x32x32x64xbf16>
     return %result : tensor<1x32x32x64xbf16>
   }
+
+  func.func public @test_sdpa_workaround_unaligned_head_dim_default_scale(
+    %query: tensor<2x8x64x16xbf16>,
+    %key: tensor<2x8x64x16xbf16>,
+    %value: tensor<2x8x64x16xbf16>
+  ) -> tensor<2x8x64x16xbf16> {
+    // CHECK-LABEL: func.func public @test_sdpa_workaround_unaligned_head_dim_default_scale
+
+    // CHECK: %[[PADDED_QUERY:[0-9]+]] = "ttnn.pad"(%arg0)
+    // CHECK-SAME: padding = array<i32: 0, 0, 0, 0, 0, 0, 0, 16>
+
+    // CHECK: %[[PADDED_KEY:[0-9]+]] = "ttnn.pad"(%arg1)
+    // CHECK-SAME: padding = array<i32: 0, 0, 0, 0, 0, 0, 0, 16>
+
+    // CHECK: %[[PADDED_VALUE:[0-9]+]] = "ttnn.pad"(%arg2)
+    // CHECK-SAME: padding = array<i32: 0, 0, 0, 0, 0, 0, 0, 16>
+
+    // CHECK: %[[SDPA:[0-9]+]] = "ttnn.scaled_dot_product_attention"(%[[PADDED_QUERY]], %[[PADDED_KEY]], %[[PADDED_VALUE]])
+    // CHECK-SAME: scale = 2.500000e-01 : f32
+
+    // CHECK: %[[SLICED:[0-9]+]] = "ttnn.slice_static"(%[[SDPA]])
+    // CHECK-SAME: ends = [2 : i32, 8 : i32, 64 : i32, 16 : i32]
+
+    // CHECK: return %[[SLICED]]
+    %result = "ttnn.scaled_dot_product_attention"(%query, %key, %value) <{
+      operandSegmentSizes = array<i32: 1, 1, 1, 0, 0>,
+      is_causal = false
+    }> : (tensor<2x8x64x16xbf16>, tensor<2x8x64x16xbf16>,
+         tensor<2x8x64x16xbf16>)
+      -> tensor<2x8x64x16xbf16>
+    return %result : tensor<2x8x64x16xbf16>
+  }
+
+  func.func public @test_sdpa_workaround_unaligned_head_dim_explicit_scale(
+    %query: tensor<2x8x64x16xbf16>,
+    %key: tensor<2x8x64x16xbf16>,
+    %value: tensor<2x8x64x16xbf16>
+  ) -> tensor<2x8x64x16xbf16> {
+    // CHECK-LABEL: func.func public @test_sdpa_workaround_unaligned_head_dim_explicit_scale
+
+    // CHECK: %[[PADDED_QUERY:[0-9]+]] = "ttnn.pad"(%arg0)
+    // CHECK-SAME: padding = array<i32: 0, 0, 0, 0, 0, 0, 0, 16>
+
+    // CHECK: %[[PADDED_KEY:[0-9]+]] = "ttnn.pad"(%arg1)
+    // CHECK-SAME: padding = array<i32: 0, 0, 0, 0, 0, 0, 0, 16>
+
+    // CHECK: %[[PADDED_VALUE:[0-9]+]] = "ttnn.pad"(%arg2)
+    // CHECK-SAME: padding = array<i32: 0, 0, 0, 0, 0, 0, 0, 16>
+
+    // CHECK: %[[SDPA:[0-9]+]] = "ttnn.scaled_dot_product_attention"(%[[PADDED_QUERY]], %[[PADDED_KEY]], %[[PADDED_VALUE]])
+    // CHECK-SAME: scale = 5.000000e-01 : f32
+
+    // CHECK: %[[SLICED:[0-9]+]] = "ttnn.slice_static"(%[[SDPA]])
+    // CHECK-SAME: ends = [2 : i32, 8 : i32, 64 : i32, 16 : i32]
+
+    // CHECK: return %[[SLICED]]
+    %result = "ttnn.scaled_dot_product_attention"(%query, %key, %value) <{
+      operandSegmentSizes = array<i32: 1, 1, 1, 0, 0>,
+      is_causal = false,
+      scale = 5.000000e-01 : f32
+    }> : (tensor<2x8x64x16xbf16>, tensor<2x8x64x16xbf16>,
+         tensor<2x8x64x16xbf16>)
+      -> tensor<2x8x64x16xbf16>
+    return %result : tensor<2x8x64x16xbf16>
+  }
 }
