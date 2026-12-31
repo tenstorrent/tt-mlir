@@ -18,6 +18,8 @@ acme_issuer acme_server {
     uri         ${ACME_DIRECTORY_URL};
     contact     ${ACME_CONTACT};
     accept_terms_of_service;
+    # nginx-acme 0.4.0 stopped putting the CN in CSRs; keep the previous behaviour.
+    common_name_in_csr on;
 }
 
     # HTTP server for ACME challenges and redirects
