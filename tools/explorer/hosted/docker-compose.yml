@@ -1,7 +1,7 @@
 services:
   # Redis for OAuth2 Proxy session storage (avoids 4KB cookie limit)
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: tt-explorer-redis
     restart: unless-stopped
     command: redis-server --maxmemory 64mb --maxmemory-policy allkeys-lru
@@ -33,7 +33,7 @@ services:
       start_period: 40s
 
   oauth2-proxy:
-    image: quay.io/oauth2-proxy/oauth2-proxy:v7.12.0-alpine
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6-alpine@sha256:398b6e2ee5b8c9d61ae8f099236568b9eae9cdc28f5645542bb1e03d57d477ed
     container_name: tt-explorer-oauth2-proxy
     restart: unless-stopped
     command:
